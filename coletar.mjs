@@ -15,13 +15,13 @@ export function semExpediente(d){
  const l=i-((a+Math.floor(a/4)+i+2-c+Math.floor(c/4))%7),mes=3+Math.floor((l+40)/44),pascoa=Date.UTC(a,mes-1,l+28-31*Math.floor(mes/4),12);
  return [-48,-47,-2,60].some(n=>iso(new Date(pascoa+n*864e5))===d);
 }
-async function json(buscar,url){const r=await buscar(url,{headers:{accept:'application/json'},signal:AbortSignal.timeout(30000)});if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}
+async function json(buscar,url,ms=30000){const r=await buscar(url,{headers:{accept:'application/json'},signal:AbortSignal.timeout(ms)});if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}
 async function doSgs(buscar,i,de,ate){
  const l=await json(buscar,`https://api.bcb.gov.br/dados/serie/bcdata.sgs.${SERIES[i].sgs}/dados?formato=json&dataInicial=${br(de)}&dataFinal=${br(ate)}`);
  return l.map(x=>[x.data.split('/').reverse().join('-'),x.valor]);
 }
 async function doIpea(buscar,i,de,ate){
- const [venda,compra]=await Promise.all(SERIES[i].ipea.map(async s=>new Map((await json(buscar,`https://www.ipeadata.gov.br/api/odata4/ValoresSerie(SERCODIGO='${s}')`)).value
+ const [venda,compra]=await Promise.all(SERIES[i].ipea.map(async s=>new Map((await json(buscar,`https://www.ipeadata.gov.br/api/odata4/ValoresSerie(SERCODIGO='${s}')`,90000)).value
   .filter(x=>x.SERCODIGO===s&&typeof x.VALVALOR==='number').map(x=>[x.VALDATA.slice(0,10),String(x.VALVALOR)]))));
  return [...venda].filter(([d])=>d>=de&&d<=ate&&!semExpediente(d)).map(([d,v])=>compra?[d,v,compra.get(d)??null]:[d,v]);
 }
@@ -31,9 +31,9 @@ export async function coletar({buscar=fetch,hoje=iso(new Date()),anterior=null}=
  const dias=n=>iso(new Date(Date.parse(hoje+'T12:00:00Z')-n*864e5)),de=dias(DIAS_CORRIDOS),series={},falhas=[],avisos=[];
  for(const i of Object.keys(SERIES)){
   const lidas={},erros=[];
-  for(const [fonte,ler] of [['sgs',doSgs],['ipea',doIpea]]){
+  await Promise.all([['sgs',doSgs],['ipea',doIpea]].map(async([fonte,ler])=>{
    try{lidas[fonte]=pronta(await ler(buscar,i,de,hoje))}catch(e){erros.push(fonte+': '+e.message)}
-  }
+  }));
   const fonte=lidas.sgs?'sgs':lidas.ipea?'ipea':null;
   let problema=fonte?null:erros.join('; ');
   if(lidas.sgs&&lidas.ipea){
