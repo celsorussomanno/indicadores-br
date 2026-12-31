@@ -1,0 +1,52 @@
+# Vai em .github/workflows/ do repositório PÚBLICO de indicadores (não deste repositório). Sem segredos.
+name: indicadores
+on:
+  schedule:
+    - cron: '23 9 * * *'    # 06:23 em Brasília
+    - cron: '23 10 * * *'   # segunda chance: o agendamento do GitHub pode atrasar ou ser descartado
+  workflow_dispatch: {}
+permissions: {}
+concurrency:
+  group: indicadores
+jobs:
+  coletar:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    outputs:
+      artefato: ${{ steps.artefato.outcome }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - run: node coletar.mjs dados/indicadores.json
+      - name: Gravar se mudou (e dar sinal de vida após 30 dias sem gravação)
+        if: ${{ !cancelled() }}
+        run: |
+          if [ $(( $(date +%s) - $(git log -1 --format=%ct) )) -gt 2592000 ]; then date -u +%F > batimento.txt; git add batimento.txt; fi
+          if [ -d dados ]; then git add dados; fi
+          git diff --cached --quiet && exit 0
+          git -c user.name=indicadores -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -q -m "indicadores: $(date -u +%F)"
+          git push -q
+      - id: artefato
+        if: ${{ !cancelled() && hashFiles('dados/indicadores.json') != '' }}
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf  # v5.0.1
+        with:
+          path: dados
+  publicar:
+    needs: coletar
+    if: ${{ !cancelled() && needs.coletar.outputs.artefato == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - id: pages
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346  # v5.0.1
